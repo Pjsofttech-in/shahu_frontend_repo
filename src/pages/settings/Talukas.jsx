@@ -102,8 +102,6 @@ export default function Talukas() {
             payload.id = editing.id
           }
 
-          console.log('Taluka create payload:', payload)
-
           return payload
         }}
         extraRowAction={{

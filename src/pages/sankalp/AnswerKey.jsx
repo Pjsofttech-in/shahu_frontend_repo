@@ -128,21 +128,6 @@ export default function AnswerKey() {
     }
   }
 
-  // ── download PDF ──────────────────────────────────────────────────────────
-  const handleDownload = async (row) => {
-    try {
-      const blob = await answerKeyService.downloadPdf(row.id)
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `${row.title || 'answer-key'}.pdf`
-      a.click()
-      URL.revokeObjectURL(url)
-    } catch (e) {
-      alert('Could not download PDF.')
-    }
-  }
-
   // ── delete ────────────────────────────────────────────────────────────────
   const handleDelete = async () => {
     if (!deleteTarget) return
@@ -218,12 +203,11 @@ export default function AnswerKey() {
                       ) : '—'}
                     </td>
                     <td>
-                      <button
-                        className="btn btn-outline btn-sm"
-                        onClick={() => handleDownload(row)}
-                      >
-                        <FiDownload /> Download
-                      </button>
+                      {row.link ? (
+                        <a className="btn btn-outline btn-sm" href={row.link} target="_blank" rel="noopener noreferrer">
+                          <FiDownload /> View PDF
+                        </a>
+                      ) : '—'}
                     </td>
                     <td>
                       {/* description is frontend-only — no backend field yet */}

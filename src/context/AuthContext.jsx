@@ -43,18 +43,9 @@ export function AuthProvider({ children }) {
     let receivedUser = authResponse?.user || null
 
     if (!receivedUser) {
-      try {
-        receivedUser = await auth.me()
-      } catch {
-        receivedUser = {
-          userId: null,
-          fullName: email,
-          name: email,
-          email,
-          role: 'ADMIN',
-        }
-      }
+      receivedUser = await auth.me()
     }
+    if (!receivedUser) throw new Error('User details were not returned by the authentication service')
 
     if (receivedToken) {
       tokenStore.set(receivedToken)

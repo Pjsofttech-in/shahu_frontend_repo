@@ -7,16 +7,18 @@ import Modal from '../../components/common/Modal.jsx'
 import MediaReplaceField from '../../components/common/MediaReplaceField.jsx'
 import Pagination from '../../components/common/Pagination.jsx'
 import { formatIndianDate } from '../../components/common/FormField.jsx'
-import { categoryService, examService } from '../../api/services.js'
+import { examService, testSeriesService } from '../../api/services.js'
 
 const EMPTY_FORM = {
   examName: '', examDate: '', totalMarks: '', totalQuestions: '', duration: '',
-  maxAttempt: '', startTime: '', endTime: '', testStartDate: '', testEndDate: '', terms: '', downloadTestPaper: false,
+  maxAttempt: '', startTime: '', endTime: '', testStartDate: '', testEndDate: '', terms: '', downloadTestPaper: false, seriesId: '',
   showTestResult: false, showAllResult: false, active: true, categoryId: '', image: '',
 }
 
 const rowsOf = (data) => Array.isArray(data) ? data : data?.content || data?.data || []
 const categoryIdOf = (row) => row.categoryId ?? row.category?.id ?? ''
+const seriesExamsOf = (series) => Array.isArray(series?.exams) ? series.exams : []
+const seriesHasExam = (series, examId) => seriesExamsOf(series).some((entry) => String(entry?.examId ?? entry?.exam?.id) === String(examId))
 const categoryNameOf = (row) => row.category?.categoryName || row.category?.name || row.categoryName || categoryIdOf(row) || '-'
 const normalizeMaxAttempt = (value) => {
   const numericValue = Number(value ?? 1)
@@ -34,36 +36,13 @@ const resolveImageUrl = (value) => {
   const origin = apiUrl.replace(/\/api(?:\/.*)?\/?$/, '').replace(/\/$/, '')
   return `${origin}/${String(value).replace(/^\/+/, '')}`
 }
-const EMPTY_PAPER_IMAGE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
-const createFallbackExamFile = () => new File(['paper'], 'paper-image.png', { type: 'image/png' })
-
-const getExistingImageFile = async (row) => {
-  const source = imageUrlOf(row)
-  if (source && source.startsWith('data:')) {
-    const response = await fetch(source)
-    const blob = await response.blob()
-    return new File([blob], 'existing-paper-image.png', { type: blob.type || 'image/png' })
-  }
-
-  if (source) {
-    try {
-      const response = await fetch(source, { credentials: 'include' })
-      if (response.ok) {
-        const blob = await response.blob()
-        return new File([blob], 'existing-paper-image', { type: blob.type || 'image/jpeg' })
-      }
-    } catch {}
-  }
-
-  const fallbackResponse = await fetch(EMPTY_PAPER_IMAGE)
-  const blob = await fallbackResponse.blob()
-  return new File([blob], 'existing-paper-image', { type: blob.type || 'image/jpeg' })
-}
+// Only the fields the backend needs on every update; image is sent only when the admin picks a new one.
+const updateKeysOf = (row) => ({ categoryId: Number(categoryIdOf(row)) })
 
 export default function PaperManager() {
   const navigate = useNavigate()
   const [rows, setRows] = useState([])
-  const [categories, setCategories] = useState([])
+  const [seriesList, setSeriesList] = useState([])
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState('')
   const [form, setForm] = useState(EMPTY_FORM)
@@ -82,8 +61,8 @@ export default function PaperManager() {
   const load = async () => {
     setLoading(true)
     try {
-      const [examData, categoryData] = await Promise.all([examService.getAll(), categoryService.getAll()])
-      setRows(rowsOf(examData)); setCategories(rowsOf(categoryData)); setError('')
+      const [examData, seriesData] = await Promise.all([examService.getAll(), testSeriesService.getAll()])
+      setRows(rowsOf(examData)); setSeriesList(rowsOf(seriesData)); setError('')
     } catch (loadError) { setError(errorOf(loadError)) } finally { setLoading(false) }
   }
 
@@ -92,8 +71,8 @@ export default function PaperManager() {
   const visibleRows = useMemo(() => rows.filter((row) => {
     if (row.active === false) return false
     const title = String(row.examName || row.title || '').toLowerCase()
-    return (!search.trim() || title.includes(search.trim().toLowerCase())) && (!category || String(categoryIdOf(row)) === category)
-  }), [rows, search, category])
+    return (!search.trim() || title.includes(search.trim().toLowerCase())) && (!category || seriesHasExam(seriesList.find((series) => String(series.id) === category), row.id))
+  }), [rows, search, category, seriesList])
   const totalPages = Math.max(1, Math.ceil(visibleRows.length / pageSize))
   const currentPage = Math.min(page, totalPages)
   const pageRows = visibleRows.slice((currentPage - 1) * pageSize, currentPage * pageSize)
@@ -105,6 +84,7 @@ export default function PaperManager() {
       ...EMPTY_FORM,
       ...row,
       categoryId: categoryIdOf(row),
+      seriesId: String(seriesList.find((series) => seriesHasExam(series, row.id))?.id ?? ''),
       examDate: row.examDate || '',
       maxAttempt: normalizeMaxAttempt(row.maxAttempt ?? row.maxAttempts ?? row.maxAttem ?? row.attemptLimit ?? '') || '',
       startTime: row.startTime || '',
@@ -115,26 +95,16 @@ export default function PaperManager() {
     setError(''); setShowModal(true)
   }
 
-  useEffect(() => {
-    const handleTitleClick = (event) => {
-      const titleCell = event.target.closest('.paper-title')
-      if (!titleCell) return
-      const rowElement = titleCell.closest('tr')
-      const rowIndex = rowElement ? Array.from(rowElement.parentElement.children).indexOf(rowElement) : -1
-      if (rowIndex >= 0 && visibleRows[rowIndex]) open(visibleRows[rowIndex])
-    }
-    document.addEventListener('click', handleTitleClick)
-    return () => document.removeEventListener('click', handleTitleClick)
-  }, [visibleRows])
-
   const change = (event) => {
     const { name, value, type, checked } = event.target
-    setForm((current) => ({ ...current, [name]: type === 'checkbox' ? checked : value }))
+    setForm((current) => name === 'seriesId'
+      ? { ...current, seriesId: value, categoryId: seriesList.find((series) => String(series.id) === String(value))?.categoryId ?? '' }
+      : { ...current, [name]: type === 'checkbox' ? checked : value })
   }
 
   const submit = async (event) => {
     event.preventDefault()
-    if (!form.examName.trim() || !form.examDate || !form.categoryId || !form.totalMarks || !form.totalQuestions || !form.duration || !form.maxAttempt) {
+    if (!form.examName.trim() || !form.examDate || !form.seriesId || !form.categoryId || !form.totalMarks || !form.totalQuestions || !form.duration || !form.maxAttempt) {
       setError('Paper title, date, series, marks, questions, duration, and max attempts are required.'); return
     }
     const numericMaxAttempts = Number(form.maxAttempt)
@@ -142,7 +112,7 @@ export default function PaperManager() {
       setError('Max attempts must be a number greater than or equal to 1.'); return
     }
     if (!editing && !image) { setError('Paper image is required when creating a paper.'); return }
-    const values = { ...form }; delete values.image; delete values.active
+    const values = { ...form }; delete values.image; delete values.active; delete values.seriesId
     values.examName = values.examName.trim(); values.categoryId = Number(values.categoryId)
     ;['totalMarks', 'totalQuestions', 'duration'].forEach((key) => { values[key] = Number(values[key]) })
     values.maxAttempt = Number(values.maxAttempt)
@@ -150,8 +120,15 @@ export default function PaperManager() {
     ;['testStartDate', 'testEndDate', 'startTime', 'endTime', 'terms'].forEach((key) => { if (!values[key]) values[key] = null })
     setSaving(true); setError('')
     try {
-      if (editing) await examService.update(editing.id, values, image || await getExistingImageFile(editing))
-      else await examService.create(values, image)
+      let examId = editing?.id
+      if (editing) await examService.update(editing.id, values, image)
+      else examId = (await examService.create(values, image))?.id
+      const previousSeries = editing ? seriesList.find((series) => seriesHasExam(series, editing.id)) : null
+      if (examId != null && String(previousSeries?.id ?? '') !== String(form.seriesId)) {
+        if (previousSeries) await testSeriesService.removeExam(previousSeries.id, examId)
+        const targetSeries = seriesList.find((series) => String(series.id) === String(form.seriesId))
+        await testSeriesService.addExam(form.seriesId, { examId, sequence: seriesExamsOf(targetSeries).length + 1 })
+      }
       setShowModal(false); setEditing(null); await load()
     } catch (saveError) { setError(errorOf(saveError)) } finally { setSaving(false) }
   }
@@ -161,14 +138,7 @@ export default function PaperManager() {
     if (!Number.isFinite(numericValue) || numericValue < 1) return
 
     try {
-      const values = {
-        ...row,
-        maxAttempt: numericValue,
-        maxAttempts: numericValue,
-      }
-      delete values.id; delete values.image; delete values.imageUrl; delete values.examImage; delete values.category; delete values.active
-      const existingImage = await getExistingImageFile(row).catch(() => createFallbackExamFile())
-      await examService.update(row.id, values, existingImage)
+      await examService.update(row.id, { ...updateKeysOf(row), maxAttempts: numericValue })
       setAttemptDrafts((current) => {
         const next = { ...current }
         delete next[row.id]
@@ -182,10 +152,7 @@ export default function PaperManager() {
 
   const toggle = async (row, field) => {
     try {
-      const values = { ...row, [field]: !row[field] }
-      delete values.id; delete values.image; delete values.category; delete values.active
-      const existingImage = await getExistingImageFile(row)
-      await examService.update(row.id, values, existingImage); await load()
+      await examService.update(row.id, { ...updateKeysOf(row), [field]: !row[field] }); await load()
     } catch (toggleError) { setError(errorOf(toggleError)) }
   }
 
@@ -199,8 +166,7 @@ export default function PaperManager() {
       try {
         const values = { ...row, active: false }
         delete values.id; delete values.image; delete values.imageUrl; delete values.examImage; delete values.category
-        const existingImage = await getExistingImageFile(row)
-        await examService.update(row.id, values, existingImage)
+        await examService.update(row.id, values)
         setDeleteTarget(null)
         setRows((currentRows) => currentRows.filter((currentRow) => currentRow.id !== row.id))
       } catch (softDeleteError) { setError(errorOf(softDeleteError || deleteError)) }
@@ -209,22 +175,20 @@ export default function PaperManager() {
 
   const uploadImage = async (row, file) => {
     if (!file) return
-    const values = { ...row }
-    delete values.id; delete values.category; delete values.image; delete values.imageUrl
-    try { await examService.update(row.id, values, file); await load() } catch (uploadError) { setError(errorOf(uploadError)) }
+    try { await examService.update(row.id, updateKeysOf(row), file); await load() } catch (uploadError) { setError(errorOf(uploadError)) }
   }
 
   return <section className="series-manager paper-manager">
     <div className="page-header"><div><h1>Paper</h1><p>Manage test papers and their availability.</p></div></div>
     {error && !showModal && <div className="login-alert">{error}</div>}
-    <div className="paper-toolbar"><select value={category} onChange={(event) => setCategory(event.target.value)} aria-label="Filter by series"><option value="">Select Series</option>{categories.map((item) => <option key={item.id} value={item.id}>{item.categoryName || item.name}</option>)}</select><div className="paper-search"><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search by Test Title" aria-label="Search by test title" /><FiSearch /></div><button className="btn btn-primary" type="button" onClick={() => load()}><FiSearch /> Search</button><button className="btn btn-primary" type="button" onClick={() => open()}><FiPlus /> Create Paper</button></div>
+    <div className="paper-toolbar"><select value={category} onChange={(event) => setCategory(event.target.value)} aria-label="Filter by series"><option value="">Select Series</option>{seriesList.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select><div className="paper-search"><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search by Test Title" aria-label="Search by test title" /><FiSearch /></div><button className="btn btn-primary" type="button" onClick={() => load()}><FiSearch /> Search</button><button className="btn btn-primary" type="button" onClick={() => open()}><FiPlus /> Create Paper</button></div>
     <div className="card series-table-card paper-table-card"><div className="table-wrap"><table className="data-table paper-table"><thead><tr><th>Sr No</th><th>Title</th><th>Img</th><th>Attem</th><th>Max Attem</th><th>Status</th><th>Result</th><th>Noq</th><th>Marks</th><th>Dur.</th><th>Start Date</th><th>End Date</th><th>Solved</th><th>All Result</th><th>Download</th><th>Actions</th></tr></thead><tbody>
       {loading && <tr className="empty-row"><td colSpan="16">Loading papers...</td></tr>}
       {!loading && visibleRows.length === 0 && <tr className="empty-row"><td colSpan="16">No papers found.</td></tr>}
       {!loading && pageRows.map((row, index) => (
         <tr key={row.id}>
           <td>{(currentPage - 1) * pageSize + index + 1}</td>
-          <td className="paper-title">{row.examName || row.title || '-'}</td>
+          <td className="paper-title" onClick={() => open(row)}>{row.examName || row.title || '-'}</td>
           <td className="muted-cell">{imageUrlOf(row) ? <img src={resolveImageUrl(imageUrlOf(row))} alt={`${row.examName || 'Paper'} thumbnail`} onError={(event) => { event.currentTarget.style.display = 'none' }} /> : 'No Image'}</td>
           <td>{row.attempt ?? row.attem ?? 'No'}</td>
           <td>
@@ -254,7 +218,7 @@ export default function PaperManager() {
         </tr>
       ))}
     </tbody></table></div>{!loading && visibleRows.length > 0 && <Pagination page={currentPage} pageSize={pageSize} totalItems={visibleRows.length} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1) }} />}</div>
-    {showModal && <Modal title={editing ? 'Edit Paper' : 'Create Paper'} onClose={() => setShowModal(false)} maxWidth="980px" footer={<><button className="btn btn-outline" type="button" onClick={() => setShowModal(false)}>Cancel</button><button className="btn btn-primary" type="submit" form="paper-form" disabled={saving}>{saving ? 'Saving...' : editing ? 'Update' : 'Create'}</button></>}><form id="paper-form" onSubmit={submit} className="series-form"><div className="series-form-grid"><div className="form-group"><label>Paper Title *</label><input name="examName" value={form.examName} onChange={change} required /></div><div className="form-group"><label>Exam Date *</label><input name="examDate" type="date" value={form.examDate} onChange={change} required /></div><div className="form-group"><label>Series *</label><select name="categoryId" value={form.categoryId} onChange={change} required><option value="">Select Series</option>{categories.map((item) => <option key={item.id} value={item.id}>{item.categoryName || item.name}</option>)}</select></div><div className="form-group"><label>Total Marks *</label><input name="totalMarks" type="number" min="1" value={form.totalMarks} onChange={change} required /></div><div className="form-group"><label>Total Questions *</label><input name="totalQuestions" type="number" min="1" value={form.totalQuestions} onChange={change} required /></div><div className="form-group"><label>Duration (minutes) *</label><input name="duration" type="number" min="1" value={form.duration} onChange={change} required /></div><div className="form-group"><label>Max Attempts *</label><input name="maxAttempt" type="number" min="1" value={form.maxAttempt} onChange={change} required /></div><MediaReplaceField id="paper-image" label="Paper Image" accept="image/*" currentUrl={editing ? resolveImageUrl(imageUrlOf(editing)) : ''} value={image} onChange={setImage} required={!editing} preview /><div className="form-group"><label>Start Time</label><input name="startTime" type="time" value={form.startTime} onChange={change} /></div><div className="form-group"><label>End Time</label><input name="endTime" type="time" value={form.endTime} onChange={change} /></div><div className="form-group"><label>Start Date</label><input name="testStartDate" type="date" value={form.testStartDate} onChange={change} /></div><div className="form-group"><label>End Date</label><input name="testEndDate" type="date" value={form.testEndDate} onChange={change} /></div></div><div className="form-group"><label>Terms</label><textarea name="terms" rows="4" value={form.terms} onChange={change} /></div></form></Modal>}
+    {showModal && <Modal title={editing ? 'Edit Paper' : 'Create Paper'} onClose={() => setShowModal(false)} maxWidth="980px" footer={<><button className="btn btn-outline" type="button" onClick={() => setShowModal(false)}>Cancel</button><button className="btn btn-primary" type="submit" form="paper-form" disabled={saving}>{saving ? 'Saving...' : editing ? 'Update' : 'Create'}</button></>}><form id="paper-form" onSubmit={submit} className="series-form"><div className="series-form-grid"><div className="form-group"><label>Paper Title *</label><input name="examName" value={form.examName} onChange={change} required /></div><div className="form-group"><label>Exam Date *</label><input name="examDate" type="date" value={form.examDate} onChange={change} required /></div><div className="form-group"><label>Series *</label><select name="seriesId" value={form.seriesId} onChange={change} required><option value="">Select Series</option>{seriesList.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select></div><div className="form-group"><label>Total Marks *</label><input name="totalMarks" type="number" min="1" value={form.totalMarks} onChange={change} required /></div><div className="form-group"><label>Total Questions *</label><input name="totalQuestions" type="number" min="1" value={form.totalQuestions} onChange={change} required /></div><div className="form-group"><label>Duration (minutes) *</label><input name="duration" type="number" min="1" value={form.duration} onChange={change} required /></div><div className="form-group"><label>Max Attempts *</label><input name="maxAttempt" type="number" min="1" value={form.maxAttempt} onChange={change} required /></div><MediaReplaceField id="paper-image" label="Paper Image" accept="image/*" currentUrl={editing ? resolveImageUrl(imageUrlOf(editing)) : ''} value={image} onChange={setImage} required={!editing} preview /><div className="form-group"><label>Start Time</label><input name="startTime" type="time" value={form.startTime} onChange={change} /></div><div className="form-group"><label>End Time</label><input name="endTime" type="time" value={form.endTime} onChange={change} /></div><div className="form-group"><label>Start Date</label><input name="testStartDate" type="date" value={form.testStartDate} onChange={change} /></div><div className="form-group"><label>End Date</label><input name="testEndDate" type="date" value={form.testEndDate} onChange={change} /></div></div><div className="form-group"><label>Terms</label><textarea name="terms" rows="4" value={form.terms} onChange={change} /></div></form></Modal>}
     {deleteTarget && <Modal title="Delete Paper" onClose={() => !deleting && setDeleteTarget(null)} maxWidth="460px" footer={<><button className="btn btn-outline" type="button" onClick={() => setDeleteTarget(null)} disabled={deleting}>Cancel</button><button className="btn btn-danger" type="button" onClick={() => remove(deleteTarget)} disabled={deleting}>{deleting ? 'Deleting...' : 'Delete Paper'}</button></>}><p>Are you sure you want to delete this paper?</p><p><strong>{deleteTarget.examName || deleteTarget.title || `Paper #${deleteTarget.id}`}</strong></p></Modal>}
   </section>
 }

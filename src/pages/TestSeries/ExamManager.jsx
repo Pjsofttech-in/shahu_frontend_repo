@@ -86,7 +86,7 @@ export default function ExamManager({ solvedOnly = false }) {
     ;['testStartDate', 'testEndDate', 'startTime', 'endTime', 'terms'].forEach((key) => { if (!values[key]) values[key] = null })
     setSaving(true); setError('')
     try {
-      if (editing) await examService.update(editing.id, values, image || new File([''], 'existing-paper-image.png', { type: 'image/png' }))
+      if (editing) await examService.update(editing.id, values, image)
       else await examService.create(values, image)
       setShowModal(false); setEditing(null); await load()
     } catch (saveError) { setError(errorOf(saveError)) } finally { setSaving(false) }

@@ -172,7 +172,7 @@ api.interceptors.response.use(
   (error) => {
     try {
       const isDev = import.meta.env.MODE === 'development' || import.meta.env.VITE_APP_ENV === 'development'
-      if (isDev) console.debug('[api.response.error]', { url: error?.config?.url, status: error?.response?.status, data: error?.response?.data })
+      if (isDev) console.debug('[api.response.error]', { url: error?.config?.url, status: error?.response?.status })
     } catch (e) {}
 
     if (error.response?.status === 401) {

@@ -1,7 +1,11 @@
 import React, { useEffect, useState } from 'react'
 import { FiMapPin, FiHome, FiUserCheck, FiUsers, FiActivity, FiArrowUpRight } from 'react-icons/fi'
 import Layout from '../components/layout/Layout.jsx'
-import { districtService, talukaService, centerService, coordinatorService, studentService, syllabusService } from '../api/services.js'
+import { districtService, talukaService, centerService, coordinatorService, dashboardService, studentService, syllabusService } from '../api/services.js'
+import { errorOf, monthlySeries } from '../utils/dashboardStats.js'
+
+// The students graph rows are { period, count } (no amount).
+const studentRow = (row) => ({ count: Number(row?.count || 0), amount: 0 })
 
 const StatCard = ({ icon, label, value, color }) => (
   <div className="card stat-card">
@@ -13,6 +17,17 @@ const StatCard = ({ icon, label, value, color }) => (
 
 export default function Dashboard() {
   const [counts, setCounts] = useState({ districts: null, talukas: null, centers: null, coordinators: null, students: null, activeTests: null })
+  const [monthlyStudents, setMonthlyStudents] = useState(null)
+  const [chartError, setChartError] = useState('')
+  const reachYear = new Date().getFullYear()
+
+  useEffect(() => {
+    let cancelled = false
+    dashboardService.getStudents({ type: 'MONTH', years: String(reachYear), month: '1' })
+      .then((response) => { if (!cancelled) setMonthlyStudents(monthlySeries(response, studentRow)) })
+      .catch((loadError) => { if (!cancelled) setChartError(errorOf(loadError)) })
+    return () => { cancelled = true }
+  }, [])
 
   useEffect(() => {
     const loadCount = async (service, key) => {
@@ -42,6 +57,12 @@ export default function Dashboard() {
     loadActiveTests()
   }, [])
 
+  const monthlyCounts = monthlyStudents ? monthlyStudents.map((item) => item.count) : Array.from({ length: 12 }, () => 0)
+  const reachTotal = monthlyCounts.reduce((sum, value) => sum + value, 0)
+  const chartMax = Math.max(4, Math.ceil(Math.max(...monthlyCounts) / 4) * 4)
+  const chartPoints = monthlyCounts.map((value, index) => [index * (640 / 11), 220 - (value / chartMax) * 220])
+  const lastActive = monthlyCounts.reduce((found, value, index) => (value > 0 ? index : found), -1)
+
   return (
     <Layout
       title="Dashboard"
@@ -61,16 +82,17 @@ export default function Dashboard() {
 
       <div className="dashboard-grid">
         <div className="card dashboard-chart-card">
-          <div className="dashboard-card-heading"><div><h3>Student reach</h3><p>Illustrative monthly activity</p></div><span className="chart-badge">+18.4%</span></div>
-          <div className="line-chart" aria-label="Illustrative student reach chart">
-            <div className="chart-y-labels"><span>800</span><span>600</span><span>400</span><span>200</span><span>0</span></div>
+          <div className="dashboard-card-heading"><div><h3>Student reach</h3><p>New student registrations in {reachYear}</p></div><span className="chart-badge">{monthlyStudents ? reachTotal : '...'} new</span></div>
+          {chartError && <div className="login-alert">{chartError}</div>}
+          <div className="line-chart" aria-label="New student registrations by month chart">
+            <div className="chart-y-labels">{[4, 3, 2, 1, 0].map((step) => <span key={step}>{(chartMax / 4) * step}</span>)}</div>
             <svg viewBox="0 0 640 220" role="img" aria-hidden="true" preserveAspectRatio="none">
               <defs><linearGradient id="reachFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="#4f91df" stopOpacity=".35" /><stop offset="1" stopColor="#4f91df" stopOpacity="0" /></linearGradient></defs>
-              <path className="chart-area" d="M0 180 L80 155 L160 165 L240 112 L320 130 L400 78 L480 96 L560 45 L640 62 L640 220 L0 220 Z" />
-              <path className="chart-line" d="M0 180 L80 155 L160 165 L240 112 L320 130 L400 78 L480 96 L560 45 L640 62" />
-              <circle cx="560" cy="45" r="5" className="chart-point" />
+              <path className="chart-area" d={`M0 220 ${chartPoints.map(([x, y]) => `L${x} ${y}`).join(' ')} L640 220 Z`} />
+              <path className="chart-line" d={`M${chartPoints.map(([x, y]) => `${x} ${y}`).join(' L')}`} />
+              {lastActive >= 0 && <circle cx={chartPoints[lastActive][0]} cy={chartPoints[lastActive][1]} r="5" className="chart-point" />}
             </svg>
-            <div className="chart-x-labels"><span>Jan</span><span>Mar</span><span>May</span><span>Jul</span><span>Sep</span><span>Nov</span></div>
+            <div className="chart-x-labels">{(monthlyStudents || monthlySeries(null)).map((item) => <span key={item.label}>{item.label}</span>)}</div>
           </div>
         </div>
         <div className="card dashboard-chart-card">

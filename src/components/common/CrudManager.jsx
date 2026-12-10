@@ -297,26 +297,12 @@ export default function CrudManager({
         }
       })
 
-      // Development debug: show outgoing payload so backend contract mismatches are visible in console
-      try {
-        if (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.MODE === 'development') {
-          // eslint-disable-next-line no-console
-          console.debug('CrudManager outgoing payload:', { formValues, payload, editing })
-        }
-      } catch (err) {
-        // ignore
-      }
-
       if (editing) {
         if (editingId === undefined || editingId === null || editingId === '') {
           throw new Error('This record does not have a valid ID and cannot be updated.')
         }
         await service.update(editingId, payload)
       } else {
-        console.log(
-          'FINAL CREATE REQUEST:',
-          JSON.stringify(payload, null, 2)
-        )
         await service.create(payload)
       }
       setShowModal(false)

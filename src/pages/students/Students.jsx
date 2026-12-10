@@ -22,7 +22,7 @@ const paymentModeOptions = [
 
 const paymentStatusOptions = [
   { label: 'Pending', value: 'PENDING' },
-  { label: 'Completed', value: 'COMPLETED' },
+  { label: 'Completed', value: 'SUCCESS' },
 ]
 
 const examModeOptions = [
@@ -189,7 +189,7 @@ export default function Students() {
           label: 'Payment Status',
           render: (r) => {
             const paymentStatus = r.paymentStatus || r.payment_status || r.payment?.paymentStatus || r.payment?.payment_status || r.payment?.status || (r.paymentDone ?? r.isPaymentDone ? 'COMPLETED' : 'PENDING')
-            const isCompleted = String(paymentStatus).toUpperCase() === 'COMPLETED' || !!(r.paymentDone ?? r.isPaymentDone)
+            const isCompleted = ['COMPLETED', 'SUCCESS', 'SUCCESSFUL', 'PAID'].includes(String(paymentStatus).toUpperCase()) || !!(r.paymentDone ?? r.isPaymentDone)
             return <span className={`badge ${isCompleted ? 'badge-active' : 'badge-inactive'}`}>{isCompleted ? 'Completed' : 'Pending'}</span>
           },
         },
@@ -201,7 +201,7 @@ export default function Students() {
         { name: 'schoolName', label: 'School Name', type: 'text', required: true, editAliases: ['school', 'school_name'] },
         { name: 'mobile', label: 'Mobile Number', type: 'tel', required: true, maxLength: 10, inputMode: 'numeric', editAliases: ['phone', 'phoneNumber', 'contact'] },
         { name: 'email', label: 'Email', type: 'email' },
-        { name: 'password', label: 'Password', type: 'password', placeholder: 'Optional; defaults to mobile number' },
+        { name: 'password', label: 'Password', type: 'password', placeholder: 'Optional; defaults to mobile number', hidden: (values, editing) => Boolean(editing) },
         { name: 'gender', label: 'Gender', type: 'select', required: true, editValue: (row) => enumValue(row.gender), options: [
           { label: 'Male', value: 'MALE' },
           { label: 'Female', value: 'FEMALE' },
@@ -227,9 +227,9 @@ export default function Students() {
           { label: 'Active', value: 'ACTIVE' },
           { label: 'Inactive', value: 'INACTIVE' },
         ] },
-        { name: 'amount', label: 'Payment Amount', type: 'number', required: true, default: '0', placeholder: 'Enter amount', editAliases: ['paymentAmount', 'payment_amount'] },
-        { name: 'paymentStatus', label: 'Payment Status', type: 'select', default: 'PENDING', editValue: (row) => enumValue(row.paymentStatus ?? row.payment_status), options: paymentStatusOptions },
-        { name: 'paymentMode', label: 'Payment Mode', type: 'select', default: 'CASH', editValue: (row) => enumValue(row.paymentMode ?? row.payment_mode), options: paymentModeOptions },
+        { name: 'amount', label: 'Payment Amount', type: 'number', required: true, default: '0', placeholder: 'Enter amount', editAliases: ['paymentAmount', 'payment_amount'], hidden: (values, editing) => Boolean(editing) },
+        { name: 'paymentStatus', label: 'Payment Status', type: 'select', default: 'PENDING', editValue: (row) => enumValue(row.paymentStatus ?? row.payment_status), options: paymentStatusOptions, hidden: (values, editing) => Boolean(editing) },
+        { name: 'paymentMode', label: 'Payment Mode', type: 'select', default: 'CASH', editValue: (row) => enumValue(row.paymentMode ?? row.payment_mode), options: paymentModeOptions, hidden: (values, editing) => Boolean(editing) },
       ]}
       transformSubmit={async (fv, editing) => {
         const districtId = fv.districtId !== undefined && fv.districtId !== null && fv.districtId !== '' ? Number(fv.districtId) : null
@@ -238,6 +238,18 @@ export default function Students() {
         const coordinatorId = fv.coordinatorId !== undefined && fv.coordinatorId !== null && fv.coordinatorId !== '' ? Number(fv.coordinatorId) : null
         const examMode = String(fv.examMode || '').toUpperCase()
         const schoolName = String(fv.schoolName ?? '').trim()
+
+        if (editing) {
+          const identityFieldsChanged = [
+            [fv.fatherName, editing.fatherName ?? editing.father_name],
+            [fv.lastName, editing.lastName ?? editing.last_name],
+            [fv.mobile, editing.mobile],
+            [fv.email ?? '', editing.email ?? ''],
+          ].some(([next, current]) => String(next ?? '').trim() !== String(current ?? '').trim())
+          if (identityFieldsChanged) {
+            throw new Error('The backend does not currently update student parent/name or login contact details. These fields cannot be changed here.')
+          }
+        }
 
         if (!fv.studentName || !fv.studentName.trim()) throw new Error('Student Name is required')
         if (!fv.fatherName || !fv.fatherName.trim()) throw new Error("Father's Name is required")
@@ -271,7 +283,6 @@ export default function Students() {
           schoolName,
           mobile: fv.mobile?.trim(),
           email: fv.email?.trim() || null,
-          password: (fv.password ?? '').trim() || fv.mobile?.trim(),
           gender: fv.gender,
           studentClass: fv.studentClass,
           medium: fv.medium,
@@ -286,9 +297,13 @@ export default function Students() {
           talukaId,
           centerId: examMode === 'OFFLINE' ? centerId : null,
           coordinatorId: examMode === 'OFFLINE' ? coordinatorId : null,
-          amount,
-          paymentMode,
-          paymentStatus,
+        }
+
+        if (!editing) {
+          payload.password = (fv.password ?? '').trim() || fv.mobile?.trim()
+          payload.amount = amount
+          payload.paymentMode = paymentMode
+          payload.paymentStatus = paymentStatus
         }
 
         return payload

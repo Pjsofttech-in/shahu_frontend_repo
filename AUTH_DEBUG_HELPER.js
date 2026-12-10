@@ -4,7 +4,7 @@
  * Quick debugging utility to check authentication status and configuration.
  * 
  * Run in browser console to verify:
- * - Token is stored correctly
+ * - Whether a token is stored
  * - Environment variables are loaded
  * - API base URL is correct
  * - Auth headers are being sent
@@ -25,8 +25,8 @@ const authDebug = () => {
   const user = sessionStorage.getItem('authUser')
   const cookieAuth = sessionStorage.getItem('cookieAuth')
   
-  console.log('Token:', token ? `${token.substring(0, 20)}...` : '❌ NOT FOUND')
-  console.log('User:', user ? JSON.parse(user) : '❌ NOT FOUND')
+  console.log('Token stored:', Boolean(token))
+  console.log('User stored:', Boolean(user))
   console.log('Cookie Auth:', cookieAuth)
   
   // 2. Check environment variables
@@ -60,15 +60,6 @@ const getStoredToken = () => {
   return sessionStorage.getItem('authToken') || localStorage.getItem('authToken') || null
 }
 
-// Helper to extract user from localStorage/sessionStorage
-const getStoredUser = () => {
-  try {
-    return JSON.parse(sessionStorage.getItem('authUser') || localStorage.getItem('authUser') || 'null')
-  } catch {
-    return null
-  }
-}
-
 // Helper to make authenticated API call
 const authApiCall = async (url, method = 'GET', body = null) => {
   const token = getStoredToken()
@@ -83,7 +74,7 @@ const authApiCall = async (url, method = 'GET', body = null) => {
   try {
     const response = await fetch(url, options)
     const data = await response.json()
-    console.log(`${method} ${url}:`, { status: response.status, data })
+    console.log(`${method} ${url}:`, { status: response.status })
     return data
   } catch (error) {
     console.error(`${method} ${url}:`, error)
@@ -93,14 +84,10 @@ const authApiCall = async (url, method = 'GET', body = null) => {
 
 // Export helpers
 window.authDebug = authDebug
-window.getStoredToken = getStoredToken
-window.getStoredUser = getStoredUser
 window.authApiCall = authApiCall
 
 console.log('%c✓ Auth Debug Helpers Loaded', 'color: #00cc00; font-weight: bold')
 console.log('Available commands:')
 console.log('  • authDebug()                    - Show full debug info')
-console.log('  • getStoredToken()               - Get stored JWT token')
-console.log('  • getStoredUser()                - Get stored user object')
 console.log('  • authApiCall(url, method, body) - Make authenticated API call')
 console.log('\nExample: authDebug()')

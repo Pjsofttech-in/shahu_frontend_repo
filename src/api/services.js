@@ -45,16 +45,15 @@ const extractToken = (payload, response) => {
   return candidates.find((value) => typeof value === 'string' && value.trim()) || null
 }
 
-const extractUser = (payload, response) => {
+const extractUser = (payload) => {
   const source = payload?.user || payload?.admin || payload?.profile || payload?.data?.user || payload?.data?.admin || payload?.data?.profile || payload || {}
   const name = source?.fullName || source?.name || source?.adminName || source?.displayName || payload?.fullName || payload?.name || payload?.email || payload?.username || ''
   const email = source?.email || source?.adminEmail || payload?.email || payload?.username || ''
-  const role = source?.role || source?.authority || payload?.role || payload?.authority || 'ADMIN'
+  const rawRole = source?.role || source?.authority || payload?.role || payload?.authority
+  const role = typeof rawRole === 'string' ? rawRole : rawRole?.roleName || rawRole?.name || ''
   const userId = source?.id || source?.userId || source?.adminId || payload?.id || payload?.userId || payload?.adminId || null
 
-  if (!name && !email && !role && !userId) {
-    return null
-  }
+  if (!name && !email && !role && !userId) return null
 
   return {
     userId,
@@ -73,17 +72,9 @@ export const authService = {
       password,
     })
 
-    // Dev-only: log response shape to help diagnose missing token vs cookie sessions
-    try {
-      const isDev = import.meta.env.MODE === 'development' || import.meta.env.VITE_APP_ENV === 'development'
-      if (isDev) console.debug('[auth.login] response', { data: response.data, headers: response.headers })
-    } catch (e) {
-      // ignore
-    }
-
     const payload = getResponseData(response)
-    const token = extractToken(payload, response) || import.meta.env.VITE_ADMIN_LOGIN_TOKEN?.trim() || null
-    const user = extractUser(payload, response)
+    const token = extractToken(payload, response)
+    const user = extractUser(payload)
 
     return {
       token,
@@ -94,7 +85,7 @@ export const authService = {
   me: async () => {
     const response = await api.get('/auth/me')
     const payload = getResponseData(response)
-    return extractUser(payload, response)
+    return extractUser(payload)
   },
 }
 
@@ -122,12 +113,7 @@ export const studentService = {
   create: (payload) => api.post('/students', payload).then((r) => r.data),
   update: (id, payload) => api.put(`/students/${id}`, payload).then((r) => r.data),
   remove: async (id) => {
-    try {
-      return (await api.delete(`/students/${id}`)).data
-    } catch (error) {
-      if (![404, 405].includes(error?.response?.status)) throw error
-      return (await api.delete(`/deleteStudent/${id}`)).data
-    }
+    return (await api.delete(`/students/${id}`)).data
   },
 }
 
@@ -427,7 +413,7 @@ export const facultyService = {
     const form = new FormData()
     form.append('facility', JSON.stringify(values))
     form.append('url', getWebsiteRequestParams().url)
-    if (image) form.append('facilityImageName', image)
+    if (image) form.append('facilityImage', image)
     return dynamicApiUpload.put(`/updateFacility/${id}`, form).then((r) => r.data)
   },
   remove: (id) => dynamicApi.delete(`/deleteFacility/${id}`, { params: { url: getWebsiteRequestParams().url } }).then((r) => r.data),
@@ -661,14 +647,7 @@ export const questionService = {
 
     form.append('questionRequestJson', JSON.stringify(requestPayload))
 
-    Object.entries(files).forEach(([key, file]) => {
-      if (file) {
-        form.append(key, file)
-        if (key === 'questionImage' && files.questionImageFile) {
-          form.append('questionImageFile', files.questionImageFile)
-        }
-      }
-    })
+    appendQuestionFiles(form, files)
 
     return apiUpload.post('/questions', form).then((r) => r.data)
   },
@@ -682,23 +661,25 @@ export const questionService = {
 
     form.append('questionRequestJson', JSON.stringify(requestPayload))
 
-    Object.entries(files).forEach(([key, file]) => {
-      if (file) {
-        form.append(key, file)
-        if (key === 'questionImage' && files.questionImageFile) {
-          form.append('questionImageFile', files.questionImageFile)
-        }
-      }
-    })
+    appendQuestionFiles(form, files)
 
     return apiUpload.put(`/questions/${id}`, form).then((r) => r.data)
   },
   remove: (id) => api.delete(`/questions/${id}`).then((r) => r.data),
 }
+
+function appendQuestionFiles(form, files) {
+  const questionImage = files.questionImageFile || files.questionImage || files.createQuestionFile
+  if (questionImage) form.append('createQuestionFile', questionImage)
+
+  for (const key of ['optionAFile', 'optionBFile', 'optionCFile', 'optionDFile', 'answerSupportingFile']) {
+    if (files[key]) form.append(key, files[key])
+  }
+}
 export const examService = {
   getAll: () => api.get('/exams').then((r) => r.data),
   getById: (id) => api.get(`/exams/${id}`).then((r) => r.data),
-  getRanking: (id) => api.get(`/exams/${id}/ranking`).then((r) => r.data),
+  getRanking: (id) => api.get(`/leaderboard/exam/${id}`).then((r) => r.data),
   create: (values, image) => {
     const form = new FormData()
     form.append('exam', JSON.stringify(values))
@@ -712,6 +693,15 @@ export const examService = {
     return apiUpload.put(`/exams/${id}`, form).then((r) => r.data)
   },
   remove: (id) => api.delete(`/exams/${id}`).then((r) => r.data),
+}
+
+// Ebook dashboard graph. Backend (DashboardController) needs type = DAY | MONTH | YEAR and
+// BOTH years and month for every type: DAY uses years='YYYY' + month=1-12, MONTH uses years='YYYY',
+// YEAR uses years='YYYY-YYYY'. Returns { type, data: [{ period, orderCount, totalAmount }] }.
+export const dashboardService = {
+  getEbook: ({ type, years, month }) => api.get('/dashboard/ebook', { params: { type, years, month } }).then((r) => r.data),
+  getTestSeries: ({ type, years, month }) => api.get('/dashboard/testSeries', { params: { type, years, month } }).then((r) => r.data),
+  getStudents: ({ type, years, month }) => api.get('/dashboard/students', { params: { type, years, month } }).then((r) => r.data),
 }
 
 export const examAttemptService = {
@@ -761,8 +751,6 @@ export const testSeriesService = {
 export const answerKeyService = {
   getAll: () => api.get('/answerkeys').then((r) => r.data),
   getById: (id) => api.get(`/answerkeys/${id}`).then((r) => r.data),
-  downloadPdf: (id) =>
-    api.get(`/answerkeys/${id}/download`, { responseType: 'blob' }).then((r) => r.data),
   create: ({ title, link, examId, active, pdf }) => {
     const form = new FormData()
     form.append('title', title)

@@ -177,8 +177,6 @@ export default function Coordinators() {
           payload.password = password
         }
 
-        console.log('FINAL COORDINATOR PAYLOAD:', JSON.stringify(payload, null, 2))
-
         return payload
       }}
     />
