@@ -7,11 +7,11 @@ import Modal from '../../components/common/Modal.jsx'
 import MediaReplaceField from '../../components/common/MediaReplaceField.jsx'
 import Pagination from '../../components/common/Pagination.jsx'
 import { formatIndianDate } from '../../components/common/FormField.jsx'
-import { examService, testSeriesService } from '../../api/services.js'
+import { categoryService, examService, testSeriesService } from '../../api/services.js'
 
 const EMPTY_FORM = {
   examName: '', examDate: '', totalMarks: '', totalQuestions: '', duration: '',
-  maxAttempt: '', startTime: '', endTime: '', testStartDate: '', testEndDate: '', terms: '', downloadTestPaper: false, seriesId: '',
+  maxAttempt: '', startTime: '', endTime: '', testStartDate: '', testEndDate: '', terms: '', downloadTestPaper: false,
   showTestResult: false, showAllResult: false, active: true, categoryId: '', image: '',
 }
 
@@ -43,6 +43,7 @@ export default function PaperManager() {
   const navigate = useNavigate()
   const [rows, setRows] = useState([])
   const [seriesList, setSeriesList] = useState([])
+  const [categories, setCategories] = useState([])
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState('')
   const [form, setForm] = useState(EMPTY_FORM)
@@ -61,8 +62,8 @@ export default function PaperManager() {
   const load = async () => {
     setLoading(true)
     try {
-      const [examData, seriesData] = await Promise.all([examService.getAll(), testSeriesService.getAll()])
-      setRows(rowsOf(examData)); setSeriesList(rowsOf(seriesData)); setError('')
+      const [examData, seriesData, categoryData] = await Promise.all([examService.getAll(), testSeriesService.getAll(), categoryService.getAll()])
+      setRows(rowsOf(examData)); setSeriesList(rowsOf(seriesData)); setCategories(rowsOf(categoryData)); setError('')
     } catch (loadError) { setError(errorOf(loadError)) } finally { setLoading(false) }
   }
 
@@ -84,7 +85,6 @@ export default function PaperManager() {
       ...EMPTY_FORM,
       ...row,
       categoryId: categoryIdOf(row),
-      seriesId: String(seriesList.find((series) => seriesHasExam(series, row.id))?.id ?? ''),
       examDate: row.examDate || '',
       maxAttempt: normalizeMaxAttempt(row.maxAttempt ?? row.maxAttempts ?? row.maxAttem ?? row.attemptLimit ?? '') || '',
       startTime: row.startTime || '',
@@ -97,38 +97,35 @@ export default function PaperManager() {
 
   const change = (event) => {
     const { name, value, type, checked } = event.target
-    setForm((current) => name === 'seriesId'
-      ? { ...current, seriesId: value, categoryId: seriesList.find((series) => String(series.id) === String(value))?.categoryId ?? '' }
-      : { ...current, [name]: type === 'checkbox' ? checked : value })
+    setForm((current) => ({ ...current, [name]: type === 'checkbox' ? checked : value }))
   }
 
   const submit = async (event) => {
     event.preventDefault()
-    if (!form.examName.trim() || !form.examDate || !form.seriesId || !form.categoryId || !form.totalMarks || !form.totalQuestions || !form.duration || !form.maxAttempt) {
-      setError('Paper title, date, series, marks, questions, duration, and max attempts are required.'); return
+    if (!form.examName.trim() || !form.categoryId || !form.totalMarks || !form.totalQuestions || !form.duration || !form.maxAttempt) {
+      setError('Paper title, category, marks, questions, duration, and max attempts are required.'); return
     }
     const numericMaxAttempts = Number(form.maxAttempt)
     if (!Number.isFinite(numericMaxAttempts) || numericMaxAttempts < 1) {
       setError('Max attempts must be a number greater than or equal to 1.'); return
     }
     if (!editing && !image) { setError('Paper image is required when creating a paper.'); return }
-    const values = { ...form }; delete values.image; delete values.active; delete values.seriesId
+    const values = { ...form }; delete values.image; delete values.active
     values.examName = values.examName.trim(); values.categoryId = Number(values.categoryId)
+    // The Exam Date field was removed from the form, but the backend still requires exam_date on create.
+    // Edited papers keep their stored date; new papers use the Start Date, or today when it is empty.
+    if (!values.examDate) {
+      const today = new Date()
+      values.examDate = values.testStartDate || `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+    }
     ;['totalMarks', 'totalQuestions', 'duration'].forEach((key) => { values[key] = Number(values[key]) })
     values.maxAttempt = Number(values.maxAttempt)
     values.maxAttempts = Number(values.maxAttempt)
     ;['testStartDate', 'testEndDate', 'startTime', 'endTime', 'terms'].forEach((key) => { if (!values[key]) values[key] = null })
     setSaving(true); setError('')
     try {
-      let examId = editing?.id
       if (editing) await examService.update(editing.id, values, image)
-      else examId = (await examService.create(values, image))?.id
-      const previousSeries = editing ? seriesList.find((series) => seriesHasExam(series, editing.id)) : null
-      if (examId != null && String(previousSeries?.id ?? '') !== String(form.seriesId)) {
-        if (previousSeries) await testSeriesService.removeExam(previousSeries.id, examId)
-        const targetSeries = seriesList.find((series) => String(series.id) === String(form.seriesId))
-        await testSeriesService.addExam(form.seriesId, { examId, sequence: seriesExamsOf(targetSeries).length + 1 })
-      }
+      else await examService.create(values, image)
       setShowModal(false); setEditing(null); await load()
     } catch (saveError) { setError(errorOf(saveError)) } finally { setSaving(false) }
   }
@@ -218,7 +215,7 @@ export default function PaperManager() {
         </tr>
       ))}
     </tbody></table></div>{!loading && visibleRows.length > 0 && <Pagination page={currentPage} pageSize={pageSize} totalItems={visibleRows.length} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1) }} />}</div>
-    {showModal && <Modal title={editing ? 'Edit Paper' : 'Create Paper'} onClose={() => setShowModal(false)} maxWidth="980px" footer={<><button className="btn btn-outline" type="button" onClick={() => setShowModal(false)}>Cancel</button><button className="btn btn-primary" type="submit" form="paper-form" disabled={saving}>{saving ? 'Saving...' : editing ? 'Update' : 'Create'}</button></>}><form id="paper-form" onSubmit={submit} className="series-form"><div className="series-form-grid"><div className="form-group"><label>Paper Title *</label><input name="examName" value={form.examName} onChange={change} required /></div><div className="form-group"><label>Exam Date *</label><input name="examDate" type="date" value={form.examDate} onChange={change} required /></div><div className="form-group"><label>Series *</label><select name="seriesId" value={form.seriesId} onChange={change} required><option value="">Select Series</option>{seriesList.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select></div><div className="form-group"><label>Total Marks *</label><input name="totalMarks" type="number" min="1" value={form.totalMarks} onChange={change} required /></div><div className="form-group"><label>Total Questions *</label><input name="totalQuestions" type="number" min="1" value={form.totalQuestions} onChange={change} required /></div><div className="form-group"><label>Duration (minutes) *</label><input name="duration" type="number" min="1" value={form.duration} onChange={change} required /></div><div className="form-group"><label>Max Attempts *</label><input name="maxAttempt" type="number" min="1" value={form.maxAttempt} onChange={change} required /></div><MediaReplaceField id="paper-image" label="Paper Image" accept="image/*" currentUrl={editing ? resolveImageUrl(imageUrlOf(editing)) : ''} value={image} onChange={setImage} required={!editing} preview /><div className="form-group"><label>Start Time</label><input name="startTime" type="time" value={form.startTime} onChange={change} /></div><div className="form-group"><label>End Time</label><input name="endTime" type="time" value={form.endTime} onChange={change} /></div><div className="form-group"><label>Start Date</label><input name="testStartDate" type="date" value={form.testStartDate} onChange={change} /></div><div className="form-group"><label>End Date</label><input name="testEndDate" type="date" value={form.testEndDate} onChange={change} /></div></div><div className="form-group"><label>Terms</label><textarea name="terms" rows="4" value={form.terms} onChange={change} /></div></form></Modal>}
+    {showModal && <Modal title={editing ? 'Edit Paper' : 'Create Paper'} onClose={() => setShowModal(false)} maxWidth="980px" footer={<><button className="btn btn-outline" type="button" onClick={() => setShowModal(false)}>Cancel</button><button className="btn btn-primary" type="submit" form="paper-form" disabled={saving}>{saving ? 'Saving...' : editing ? 'Update' : 'Create'}</button></>}><form id="paper-form" onSubmit={submit} className="series-form"><div className="series-form-grid"><div className="form-group"><label>Paper Title *</label><input name="examName" value={form.examName} onChange={change} required /></div><div className="form-group"><label>Category *</label><select name="categoryId" value={form.categoryId} onChange={change} required><option value="">Select Category</option>{categories.map((item) => <option key={item.id} value={item.id}>{item.categoryName || item.name}</option>)}</select></div><div className="form-group"><label>Total Marks *</label><input name="totalMarks" type="number" min="1" value={form.totalMarks} onChange={change} required /></div><div className="form-group"><label>Total Questions *</label><input name="totalQuestions" type="number" min="1" value={form.totalQuestions} onChange={change} required /></div><div className="form-group"><label>Duration (minutes) *</label><input name="duration" type="number" min="1" value={form.duration} onChange={change} required /></div><div className="form-group"><label>Max Attempts *</label><input name="maxAttempt" type="number" min="1" value={form.maxAttempt} onChange={change} required /></div><MediaReplaceField id="paper-image" label="Paper Image" accept="image/*" currentUrl={editing ? resolveImageUrl(imageUrlOf(editing)) : ''} value={image} onChange={setImage} required={!editing} preview /><div className="form-group"><label>Start Time</label><input name="startTime" type="time" value={form.startTime} onChange={change} /></div><div className="form-group"><label>End Time</label><input name="endTime" type="time" value={form.endTime} onChange={change} /></div><div className="form-group"><label>Start Date</label><input name="testStartDate" type="date" value={form.testStartDate} onChange={change} /></div><div className="form-group"><label>End Date</label><input name="testEndDate" type="date" value={form.testEndDate} onChange={change} /></div></div><div className="form-group"><label>Terms</label><textarea name="terms" rows="4" value={form.terms} onChange={change} /></div></form></Modal>}
     {deleteTarget && <Modal title="Delete Paper" onClose={() => !deleting && setDeleteTarget(null)} maxWidth="460px" footer={<><button className="btn btn-outline" type="button" onClick={() => setDeleteTarget(null)} disabled={deleting}>Cancel</button><button className="btn btn-danger" type="button" onClick={() => remove(deleteTarget)} disabled={deleting}>{deleting ? 'Deleting...' : 'Delete Paper'}</button></>}><p>Are you sure you want to delete this paper?</p><p><strong>{deleteTarget.examName || deleteTarget.title || `Paper #${deleteTarget.id}`}</strong></p></Modal>}
   </section>
 }
