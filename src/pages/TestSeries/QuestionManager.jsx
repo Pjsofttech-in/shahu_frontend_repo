@@ -52,6 +52,10 @@ const rowsOf = (data) => Array.isArray(data) ? data : data?.content || data?.dat
 const errorOf = (error) => String(error?.response?.data?.message || error?.response?.data?.error || error?.message || 'Could not complete the question request.')
 const sectionIdOf = (row) => row.sectionId ?? row.section?.id ?? row.section?.sectionId
 const normalizeOptionKind = (value) => ['text', 'data', 'image'].includes(value) ? value : 'text'
+// The backend stores an uploaded option image as its URL in the option field and does not return the option kind,
+// so an option holding an image URL is opened as an Image option when editing.
+const IMAGE_URL_PATTERN = /^https?:\/\/\S+\.(png|jpe?g|gif|webp|svg|bmp)(\?\S*)?$/i
+const optionKindsOf = (row) => OPTION_KEYS.reduce((kinds, key) => (IMAGE_URL_PATTERN.test(String(row?.[key] || '').trim()) ? { ...kinds, [key]: 'image' } : kinds), { ...DEFAULT_OPTION_KINDS, ...(row?.optionKinds || {}) })
 const normalizeQuestionPayload = (form) => {
   const optionKinds = form?.optionKinds || DEFAULT_OPTION_KINDS
   return {
@@ -238,7 +242,7 @@ export default function QuestionManager() {
   const pageRows = filtered.slice((page - 1) * pageSize, page * pageSize)
 
   const open = (row = null) => {
-    const baseForm = row ? { ...EMPTY_FORM, ...row, questionImage: row.questionImage || row.image || '', sectionId: sectionIdOf(row) || '', optionKinds: { ...DEFAULT_OPTION_KINDS, ...(row.optionKinds || {}) } } : { ...EMPTY_FORM, optionKinds: { ...DEFAULT_OPTION_KINDS } }
+    const baseForm = row ? { ...EMPTY_FORM, ...row, questionImage: row.questionImage || row.image || '', sectionId: sectionIdOf(row) || '', optionKinds: optionKindsOf(row) } : { ...EMPTY_FORM, optionKinds: { ...DEFAULT_OPTION_KINDS } }
     setEditing(row)
     setForm(baseForm)
     setQuestionImageFile(null)

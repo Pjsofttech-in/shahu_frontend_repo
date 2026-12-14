@@ -158,6 +158,10 @@ export default function SeriesManager() {
       setError('Title, description, and category are required.')
       return
     }
+    if (form.startDate && form.endDate && form.endDate < form.startDate) {
+      setError('End Date cannot be before Start Date.')
+      return
+    }
     if (!editing && !imageFile) {
       setError('Test Series image is required.')
       return

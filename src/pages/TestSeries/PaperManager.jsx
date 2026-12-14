@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  FiAward, FiCloud, FiEdit2, FiEye, FiFileText, FiPlus, FiSearch, FiTrash2,
+  FiAward, FiCloud, FiEdit2, FiEye, FiFileText, FiList, FiPlus, FiSearch, FiTrash2,
 } from 'react-icons/fi'
 import Modal from '../../components/common/Modal.jsx'
 import MediaReplaceField from '../../components/common/MediaReplaceField.jsx'
@@ -109,6 +109,7 @@ export default function PaperManager() {
     if (!Number.isFinite(numericMaxAttempts) || numericMaxAttempts < 1) {
       setError('Max attempts must be a number greater than or equal to 1.'); return
     }
+    if (form.testStartDate && form.testEndDate && form.testEndDate < form.testStartDate) { setError('End Date cannot be before Start Date.'); return }
     if (!editing && !image) { setError('Paper image is required when creating a paper.'); return }
     const values = { ...form }; delete values.image; delete values.active
     values.examName = values.examName.trim(); values.categoryId = Number(values.categoryId)
@@ -160,13 +161,9 @@ export default function PaperManager() {
       setDeleteTarget(null)
       setRows((currentRows) => currentRows.filter((currentRow) => currentRow.id !== row.id))
     } catch (deleteError) {
-      try {
-        const values = { ...row, active: false }
-        delete values.id; delete values.image; delete values.imageUrl; delete values.examImage; delete values.category
-        await examService.update(row.id, values)
-        setDeleteTarget(null)
-        setRows((currentRows) => currentRows.filter((currentRow) => currentRow.id !== row.id))
-      } catch (softDeleteError) { setError(errorOf(softDeleteError || deleteError)) }
+      // The backend ignores `active` on update, so a "soft delete" never really removed the paper. Show the real error instead.
+      setDeleteTarget(null)
+      setError(errorOf(deleteError))
     } finally { setDeleting(false) }
   }
 
@@ -211,7 +208,7 @@ export default function PaperManager() {
           <td>{formatIndianDate(row.testStartDate || row.examDate)}</td><td>{formatIndianDate(row.testEndDate)}</td><td>{row.solved ?? 0}</td>
           <td><button className={`switch ${row.showAllResult ? 'on' : ''}`} type="button" onClick={() => toggle(row, 'showAllResult')}><span />{row.showAllResult ? 'ON' : 'OFF'}</button></td>
           <td><button className={`switch ${row.downloadTestPaper ? 'on' : ''}`} type="button" onClick={() => toggle(row, 'downloadTestPaper')}><span />{row.downloadTestPaper ? 'ON' : 'OFF'}</button></td>
-          <td><div className="table-actions paper-actions"><button className="icon-btn" type="button" onClick={() => navigate(`/test-series/exam/${row.id}/view`)} title="View question paper" aria-label={`View question paper for ${row.examName}`}><FiEye /></button><button className="icon-btn" type="button" onClick={() => navigate(`/test-series/exam/${row.id}/ranking`)} title="View ranking" aria-label={`View ranking for ${row.examName}`}><FiAward /></button><button className="icon-btn edit" type="button" onClick={() => navigate(`/test-series/exam/${row.id}/answer-sheet`)} title="View answer sheet" aria-label={`View answer sheet for ${row.examName}`}><FiFileText /></button><label className="icon-btn upload-control" title="Upload paper image" aria-label={`Upload image for ${row.examName}`}><FiCloud /><input type="file" accept="image/*" onChange={(event) => uploadImage(row, event.target.files?.[0])} /></label><button className="icon-btn danger" type="button" onClick={() => setDeleteTarget(row)} title={`Delete ${row.examName}`}><FiTrash2 /></button></div></td>
+          <td><div className="table-actions paper-actions"><button className="icon-btn" type="button" onClick={() => navigate(`/test-series/exam/${row.id}/questions`)} title="Manage questions" aria-label={`Manage questions for ${row.examName}`}><FiList /></button><button className="icon-btn" type="button" onClick={() => navigate(`/test-series/exam/${row.id}/view`)} title="View question paper" aria-label={`View question paper for ${row.examName}`}><FiEye /></button><button className="icon-btn" type="button" onClick={() => navigate(`/test-series/exam/${row.id}/ranking`)} title="View ranking" aria-label={`View ranking for ${row.examName}`}><FiAward /></button><button className="icon-btn edit" type="button" onClick={() => navigate(`/test-series/exam/${row.id}/answer-sheet`)} title="View answer sheet" aria-label={`View answer sheet for ${row.examName}`}><FiFileText /></button><label className="icon-btn upload-control" title="Upload paper image" aria-label={`Upload image for ${row.examName}`}><FiCloud /><input type="file" accept="image/*" onChange={(event) => uploadImage(row, event.target.files?.[0])} /></label><button className="icon-btn danger" type="button" onClick={() => setDeleteTarget(row)} title={`Delete ${row.examName}`}><FiTrash2 /></button></div></td>
         </tr>
       ))}
     </tbody></table></div>{!loading && visibleRows.length > 0 && <Pagination page={currentPage} pageSize={pageSize} totalItems={visibleRows.length} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1) }} />}</div>
