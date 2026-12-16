@@ -695,13 +695,19 @@ export const examService = {
   remove: (id) => api.delete(`/exams/${id}`).then((r) => r.data),
 }
 
-// Ebook dashboard graph. Backend (DashboardController) needs type = DAY | MONTH | YEAR and
+// Dashboard graphs. Backend (DashboardController) needs type = DAY | MONTH | YEAR and
 // BOTH years and month for every type: DAY uses years='YYYY' + month=1-12, MONTH uses years='YYYY',
-// YEAR uses years='YYYY-YYYY'. Returns { type, data: [{ period, orderCount, totalAmount }] }.
+// YEAR uses years='YYYY-YYYY'. Ebook/testSeries return { type, data: [{ period, orderCount, totalAmount }] };
+// students returns { type, data: [{ period, count }] }.
 export const dashboardService = {
   getEbook: ({ type, years, month }) => api.get('/dashboard/ebook', { params: { type, years, month } }).then((r) => r.data),
   getTestSeries: ({ type, years, month }) => api.get('/dashboard/testSeries', { params: { type, years, month } }).then((r) => r.data),
   getStudents: ({ type, years, month }) => api.get('/dashboard/students', { params: { type, years, month } }).then((r) => r.data),
+}
+
+// Test series purchase list (GET /api/userTestSeries/AllUserTestSeries): [{ id, vUser, testSeries, paidAmount }]
+export const userTestSeriesService = {
+  getAll: () => api.get('/userTestSeries/AllUserTestSeries').then((r) => r.data),
 }
 
 export const examAttemptService = {

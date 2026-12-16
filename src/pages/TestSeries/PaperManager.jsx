@@ -1,7 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  FiAward, FiCloud, FiEdit2, FiEye, FiFileText, FiList, FiPlus, FiSearch, FiTrash2,
+  FiAward, FiCheck, FiCloud, FiEdit2, FiEye, FiFileText, FiList, FiPlus, FiSearch, FiTrash2, FiX,
 } from 'react-icons/fi'
 import Modal from '../../components/common/Modal.jsx'
 import MediaReplaceField from '../../components/common/MediaReplaceField.jsx'
@@ -52,7 +52,9 @@ export default function PaperManager() {
   const [showModal, setShowModal] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState(null)
   const [deleting, setDeleting] = useState(false)
-  const [attemptDrafts, setAttemptDrafts] = useState({})
+  const [attemptEdit, setAttemptEdit] = useState(null)
+  const [attemptSavingId, setAttemptSavingId] = useState(null)
+  const attemptBusy = useRef(false) // blocks a second Apply before the state update from the first one is rendered
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -131,20 +133,25 @@ export default function PaperManager() {
     } catch (saveError) { setError(errorOf(saveError)) } finally { setSaving(false) }
   }
 
-  const updateMaxAttempts = async (row, nextValue) => {
-    const numericValue = Number(nextValue)
-    if (!Number.isFinite(numericValue) || numericValue < 1) return
+  const startAttemptEdit = (row) => setAttemptEdit({ id: row.id, value: String(maxAttemptsOf(row)) })
+  const cancelAttemptEdit = () => setAttemptEdit(null)
 
+  // The API is called only when Apply is pressed, and only if the value actually changed.
+  const applyMaxAttempts = async (row) => {
+    if (attemptBusy.current || attemptEdit?.id !== row.id) return
+    const numericValue = Number(attemptEdit.value)
+    if (!Number.isInteger(numericValue) || numericValue < 1) { setError('Max attempts must be a whole number of 1 or more.'); return }
+    if (numericValue === maxAttemptsOf(row)) { setAttemptEdit(null); return }
+
+    attemptBusy.current = true; setAttemptSavingId(row.id); setError('')
     try {
       await examService.update(row.id, { ...updateKeysOf(row), maxAttempts: numericValue })
-      setAttemptDrafts((current) => {
-        const next = { ...current }
-        delete next[row.id]
-        return next
-      })
+      setAttemptEdit(null)
       await load()
     } catch (updateError) {
       setError(errorOf(updateError))
+    } finally {
+      attemptBusy.current = false; setAttemptSavingId(null)
     }
   }
 
@@ -186,21 +193,32 @@ export default function PaperManager() {
           <td className="muted-cell">{imageUrlOf(row) ? <img src={resolveImageUrl(imageUrlOf(row))} alt={`${row.examName || 'Paper'} thumbnail`} onError={(event) => { event.currentTarget.style.display = 'none' }} /> : 'No Image'}</td>
           <td>{row.attempt ?? row.attem ?? 'No'}</td>
           <td>
-            <input
-              className="max-attempt-input"
-              type="number"
-              min="1"
-              value={attemptDrafts[row.id] ?? String(maxAttemptsOf(row))}
-              onChange={(event) => setAttemptDrafts((current) => ({ ...current, [row.id]: event.target.value }))}
-              onBlur={(event) => updateMaxAttempts(row, event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault()
-                  event.target.blur()
-                }
-              }}
-              aria-label={`Update max attempts for ${row.examName || 'paper'}`}
-            />
+            {attemptEdit?.id === row.id ? (
+              <span className="max-attempt-cell">
+                <input
+                  className="max-attempt-input"
+                  type="number"
+                  min="1"
+                  step="1"
+                  autoFocus
+                  value={attemptEdit.value}
+                  disabled={attemptSavingId === row.id}
+                  onChange={(event) => setAttemptEdit({ id: row.id, value: event.target.value })}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') { event.preventDefault(); applyMaxAttempts(row) }
+                    if (event.key === 'Escape') cancelAttemptEdit()
+                  }}
+                  aria-label={`Max attempts for ${row.examName || 'paper'}`}
+                />
+                <button className="icon-btn edit" type="button" onClick={() => applyMaxAttempts(row)} disabled={attemptSavingId === row.id} title="Apply" aria-label={`Apply max attempts for ${row.examName || 'paper'}`}><FiCheck /></button>
+                <button className="icon-btn" type="button" onClick={cancelAttemptEdit} disabled={attemptSavingId === row.id} title="Cancel" aria-label="Cancel editing max attempts"><FiX /></button>
+              </span>
+            ) : (
+              <span className="max-attempt-cell">
+                <span>{maxAttemptsOf(row)}</span>
+                <button className="icon-btn edit" type="button" onClick={() => startAttemptEdit(row)} title="Edit max attempts" aria-label={`Edit max attempts for ${row.examName || 'paper'}`}><FiEdit2 /></button>
+              </span>
+            )}
           </td>
           <td><span className={`status-badge ${row.active === false ? 'inactive' : 'active'}`}>{row.active === false ? 'Inactive' : 'Active'}</span></td>
           <td><button className={`switch ${row.showTestResult ? 'on' : ''}`} type="button" onClick={() => toggle(row, 'showTestResult')}><span />{row.showTestResult ? 'ON' : 'OFF'}</button></td>
